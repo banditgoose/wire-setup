@@ -1,0 +1,56 @@
+# Template, rendered to $WIRE_DATA/deploy/site.yml by bin/deploy-wire.sh (@DEPLOY@, @WSD@).
+# Same facts as wiab-demo/deploy_wiab.yml's first play, then only its values / secrets / helm steps.
+- name: Common facts (mirrors deploy_wiab.yml play 1)
+  hosts: deploy_node
+  tags: always
+  tasks:
+  - set_fact:
+      k8s_ingress_controller_node: "{{ minikube_profile }}"
+      k8s_coturn_node: "{{ minikube_profile }}"
+      k8s_sft_node: "{{ minikube_profile }}"
+      kube_config: "{{ ansible_user_dir }}/.kube/config"
+      values_dir: "@DEPLOY@/values"
+      charts_dir: "@DEPLOY@/charts"
+      wire_vars: "@DEPLOY@/wire_vars"
+
+- import_playbook: @WSD@/ansible/wiab-demo/wire_values.yml
+  tags: wire_values
+- import_playbook: @WSD@/ansible/wiab-demo/wire_secrets.yml
+  tags: wire_secrets
+- import_playbook: @WSD@/ansible/wiab-demo/helm_install.yml
+  tags: helm_install
+
+# wire-server: its pre-install hook (cassandra-migrations) takes 12-40 min on a slow disk,
+# so deploy it here with a long timeout instead of in helm_install.yml's 5m loop.
+- name: Deploy wire-server with a long timeout
+  hosts: deploy_node
+  tags: helm_install
+  tasks:
+  - kubernetes.core.helm:
+      name: wire-server
+      chart_ref: "{{ charts_dir }}/wire-server"
+      release_namespace: default
+      kubeconfig: "{{ kube_config }}"
+      values_files:
+      - "{{ values_dir }}/wire-server/values.yaml"
+      - "{{ values_dir }}/wire-server/secrets.yaml"
+      wait: yes
+      timeout: 60m0s
+
+# helm_install.yml only deploys nginx-ingress-services together with cert-manager. TLS
+# terminates at Tailscale Serve here, so deploy it ourselves without cert-manager.
+- name: Deploy nginx-ingress-services without cert-manager (TLS at Tailscale Serve)
+  hosts: deploy_node
+  tags: helm_install
+  tasks:
+  - kubernetes.core.helm:
+      name: nginx-ingress-services
+      chart_ref: "{{ charts_dir }}/nginx-ingress-services"
+      release_namespace: default
+      kubeconfig: "{{ kube_config }}"
+      values_files:
+      - "{{ values_dir }}/nginx-ingress-services/values.yaml"
+      - "{{ values_dir }}/nginx-ingress-services/secrets.yaml"
+      wait: yes
+      timeout: 5m0s
+    when: not use_cert_manager

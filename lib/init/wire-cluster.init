@@ -1,0 +1,34 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          wire-cluster
+# Required-Start:    $network $remote_fs docker
+# Required-Stop:     $network $remote_fs docker
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Wire's minikube cluster (runs as WIRE_USER)
+### END INIT INFO
+# Installed by bin/install-boot.sh. Config: /etc/default/wire-tailnet (WIRE_USER, WIRE_REPO).
+# start: `minikube start` in the background, then lib/wire-after-boot.sh (ordered restart, nginz last).
+# stop:  lib/wire-before-stop.sh (flush Cassandra/PostgreSQL, max ~3 min), then `minikube stop`.
+. /etc/default/wire-tailnet
+. /lib/lsb/init-functions
+eval "$(grep -E '^MK_PROFILE=' "$WIRE_REPO/site.env")"
+HOMEDIR=$(getent passwd "$WIRE_USER" | cut -d: -f6)
+MK=$HOMEDIR/.local/bin/minikube
+LOG=/var/log/wire-cluster.log
+[ -x "$MK" ] || exit 0
+as_user() { su - "$WIRE_USER" -s /bin/sh -c "$*"; }
+case "$1" in
+  start)
+    log_daemon_msg "Starting Wire cluster" "$MK_PROFILE (background, log $LOG)"
+    ( as_user "$MK start -p $MK_PROFILE --wait=apiserver" >>"$LOG" 2>&1 && \
+      as_user "$WIRE_REPO/lib/wire-after-boot.sh" >>"$LOG" 2>&1 ) &
+    log_end_msg 0 ;;
+  stop)
+    log_daemon_msg "Stopping Wire cluster" "$MK_PROFILE"
+    as_user "$WIRE_REPO/lib/wire-before-stop.sh" >>"$LOG" 2>&1
+    as_user "$MK stop -p $MK_PROFILE" >>"$LOG" 2>&1; log_end_msg $? ;;
+  restart) "$0" stop; "$0" start ;;
+  status) as_user "$MK status -p $MK_PROFILE" ;;
+  *) echo "Usage: $0 {start|stop|restart|status}"; exit 2 ;;
+esac

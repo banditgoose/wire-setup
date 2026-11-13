@@ -1,0 +1,54 @@
+# Template (bin/install-calls.sh sftd renders @TS_IP@/@TS_DOMAIN@ and applies it).
+# Routes https://sftd.<domain>/sft/ (Tailscale Service svc:sftd -> ingress) to the sftd container on
+# the HOST (TS_IP:8585, docker --network host), with the CORS annotations the sftd chart would set
+# (the webapp POSTs to sftd cross-origin). Pod traffic to TS_IP is masqueraded to the node IP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: sftd-host
+  namespace: default
+  labels: {app: sftd-host}
+spec:
+  ports:
+  - name: sft
+    port: 8585
+    targetPort: 8585
+    protocol: TCP
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: sftd-host-1
+  namespace: default
+  labels:
+    kubernetes.io/service-name: sftd-host
+    endpointslice.kubernetes.io/managed-by: wire-tailnet
+addressType: IPv4
+ports:
+- name: sft
+  port: 8585
+  protocol: TCP
+endpoints:
+- addresses: ["@TS_IP@"]
+  conditions: {ready: true}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sftd-host
+  namespace: default
+  annotations:
+    nginx.ingress.kubernetes.io/enable-cors: "true"
+    nginx.ingress.kubernetes.io/cors-allow-origin: "https://webapp.@TS_DOMAIN@"
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: sftd.@TS_DOMAIN@
+    http:
+      paths:
+      - path: /sft/
+        pathType: Prefix
+        backend:
+          service:
+            name: sftd-host
+            port: {name: sft}

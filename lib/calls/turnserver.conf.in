@@ -1,0 +1,43 @@
+# coturn for Wire on a tailnet-only host. Rendered by bin/install-calls.sh into
+# /etc/wire-calls/turnserver.conf (0640 root:65534). Do not edit the rendered file; edit this one.
+# Based on wire-server-deploy charts/coturn/templates/configmap-coturn-conf-template.yaml
+# (coturn 4.6.2-federation-wireapp.47), adapted for a tailnet-only host:
+#   - listen/relay directly on the node's tailnet IP (no NAT, so no external-ip)
+#   - small relay port range, outside the kernel's ephemeral range (32768-60999) used by sftd
+#   - peers: ONLY the tailnet CGNAT range is allowed (the chart DENIES 100.64.0.0/10, which
+#     would break every call here because all clients and relay addresses are 100.x).
+
+## no DTLS control plane, no TCP relaying (TCP *to* coturn on 3478 still works)
+no-dtls
+no-tcp-relay
+no-tls
+no-cli
+pidfile="/var/tmp/turnserver.pid"
+
+## TURN/STUN
+listening-ip=@TS_IP@
+listening-port=3478
+relay-ip=@TS_IP@
+min-port=@MIN_PORT@
+max-port=@MAX_PORT@
+realm=@REALM@
+no-stun-backward-compatibility
+secure-stun
+no-rfc5780
+no-software-attribute
+response-origin-only-with-rfc5780
+
+## logs -> docker logs wire-coturn
+log-file=stdout
+simple-log
+
+## peer access control: deny everything, then allow the tailnet range.
+## allowed-peer-ip is evaluated before denied-peer-ip.
+no-multicast-peers
+denied-peer-ip=0.0.0.0-255.255.255.255
+denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+allowed-peer-ip=100.64.0.0-100.127.255.255
+
+## auth: Wire "zrest" usernames (d=<exp>.v=1.k=0.t=s.r=<rnd>), HMAC-SHA512 with the secret
+## brig uses (brig.secrets.turn.secret). The static-auth-secret line is appended by install-calls.sh.
+zrest

@@ -1,0 +1,67 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          wire-calls
+# Required-Start:    $network $remote_fs docker tailscaled
+# Required-Stop:     $network $remote_fs docker
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Wire calling: coturn (+ sftd) as host-network Docker containers on the tailnet IP
+### END INIT INFO
+# Installed as /etc/init.d/wire-calls by bin/install-calls.sh. Config: /etc/default/wire-calls (generated from site.env).
+# Containers: wire-coturn, wire-sftd (--network host, bound to TS_IP). Log: /var/log/wire-calls.log
+COTURN=1; SFTD=0; TS_IP=; DOMAIN=; WAIT_IP=180
+COTURN_IMAGE=quay.io/wire/coturn:4.6.2-federation-wireapp.47; SFTD_IMAGE=quay.io/wire/sftd:5.0.65
+[ -r /etc/default/wire-calls ] && . /etc/default/wire-calls
+CONF=/etc/wire-calls/turnserver.conf
+LOG=/var/log/wire-calls.log
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+. /lib/lsb/init-functions
+
+has_ip() { ip -4 -o addr show dev tailscale0 2>/dev/null | grep -qF " $TS_IP/"; }
+wait_ip() { i=0; while ! has_ip; do i=$((i+2)); [ $i -ge "$WAIT_IP" ] && return 1; sleep 2; done; }
+log() { echo "$(date '+%F %T') $*" >>"$LOG"; }
+
+run_coturn() {
+  docker rm -f wire-coturn >/dev/null 2>&1
+  docker run -d --name wire-coturn --network host --restart on-failure:5 \
+    --memory 256m --tmpfs /var/lib/coturn --tmpfs /var/tmp \
+    -v "$CONF":/etc/coturn/turnserver.conf:ro \
+    --entrypoint /usr/bin/turnserver "$COTURN_IMAGE" -c /etc/coturn/turnserver.conf >>"$LOG" 2>&1
+}
+run_sftd() {
+  # -I: HTTP signalling on TS_IP:8585 (reached via ingress -> EndpointSlice, see setup/sftd-host-ingress.yaml)
+  # -A: media address (UDP, kernel ephemeral ports); -M/-r: metrics on 127.0.0.1:49090
+  # -u: the URL sftd hands to clients; requests go to <url>/sft/... via svc:sftd -> ingress
+  docker rm -f wire-sftd >/dev/null 2>&1
+  docker run -d --name wire-sftd --network host --restart on-failure:5 --memory 1g \
+    "$SFTD_IMAGE" -I "$TS_IP" -p 8585 -A "$TS_IP" -M 127.0.0.1 -r 49090 \
+    -u "https://sftd.$DOMAIN" >>"$LOG" 2>&1
+}
+do_start() {
+  wait_ip || { log "tailscale0 has no $TS_IP after ${WAIT_IP}s; not starting"; return 1; }
+  rc=0
+  if [ "$COTURN" = 1 ]; then
+    [ -r "$CONF" ] || { log "missing $CONF (run setup/install-calls.sh)"; return 1; }
+    run_coturn && log "started wire-coturn" || { log "wire-coturn failed"; rc=1; }
+  fi
+  if [ "$SFTD" = 1 ]; then run_sftd && log "started wire-sftd" || { log "wire-sftd failed"; rc=1; }; fi
+  return $rc
+}
+status1() { s=$(docker inspect -f '{{.State.Status}}' "$1" 2>/dev/null) || s=absent; echo "$1: $s"; [ "$s" = running ]; }
+
+case "$1" in
+  start)
+    log_daemon_msg "Starting Wire calling" "wire-calls"
+    if has_ip; then do_start; log_end_msg $?
+    else (do_start) >/dev/null 2>&1 & log_progress_msg "(waiting for $TS_IP in background, log $LOG)"; log_end_msg 0; fi ;;
+  stop)
+    log_daemon_msg "Stopping Wire calling" "wire-calls"
+    docker rm -f wire-sftd wire-coturn >/dev/null 2>&1; log "stopped"; log_end_msg 0 ;;
+  restart|force-reload) "$0" stop; "$0" start ;;
+  status)
+    rc=0
+    [ "$COTURN" = 1 ] && { status1 wire-coturn || rc=3; }
+    [ "$SFTD" = 1 ] && { status1 wire-sftd || rc=3; }
+    exit $rc ;;
+  *) echo "Usage: $0 {start|stop|restart|status}"; exit 2 ;;
+esac
