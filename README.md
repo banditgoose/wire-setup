@@ -16,7 +16,7 @@ are the glue and the fixes that setup needed.
 | Works | Doesn't |
 |---|---|
 | Web app, desktop app, Android app (custom backend via deeplink) | Email: no outgoing mail. Verification codes are read with `bin/wire-code.sh` |
-| Teams, groups, messages, images, files | Mobile push. Android works while the app keeps its connection; iOS is not usable |
+| Teams, groups, messages, images, files | Mobile push notifications. Android can keep its own connection open instead; on iOS, messages and calls arrive only while Wire is open |
 | 1:1 audio/video calls; group calls with `sftd` (step 9) | Federation, SSO/LDAP, high availability |
 | Data on persistent volumes; nightly backup script | Access from outside the tailnet (by design) |
 
