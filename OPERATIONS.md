@@ -21,6 +21,8 @@ go through the ingress with the public Host headers. To test the real names, run
 - Team owners invite people in team settings (`https://teams.<TS_DOMAIN>`). Invitation mails aren't
   sent either: get the join link with `bin/wire-invite-link.sh invitee@example.org` and pass it on.
   Opening it creates the account inside the team; the email code comes from `wire-code.sh`.
+  The *Open Wire* button on the final page only launches the desktop app (`wire://`); without it a
+  blank tab opens. Send people to `https://webapp.<TS_DOMAIN>` instead.
 - Clients: browser `https://webapp.<TS_DOMAIN>`; desktop and Android via
   `https://nginz-https.<TS_DOMAIN>/deeplink.html`. Only tailnet members can connect.
 
