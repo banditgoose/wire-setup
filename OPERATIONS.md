@@ -73,6 +73,7 @@ Schedule it (`crontab -e` as WIRE_USER):
 | `docker: permission denied` | group `docker` not active in your session | log out and in |
 | Calls connect but have no media | UDP blocked by the tailnet policy | grants in DEPLOY.md step 2; `checks/check-calls.sh` |
 | Lost a verification code / no email | no mail by design | `bin/wire-code.sh` |
+| Android app: "An error occurred" on the deeplink, or network errors even for normal sign-in, while Chrome works | Android *Private DNS* is on; with Tailscale up, apps that use the system resolver can't resolve anything (Chrome has its own resolver). The app sends 0 bytes | Settings → Network & internet → Private DNS → **Off** (Automatic is not enough), then retry. Check that no automation app turns it back on |
 
 Logs: `kubectl --context k8s-wire logs deploy/brig` (also galley, nginz, cannon, ...), `docker logs wire-coturn`, the two `/var/log/wire-*.log`.
 
