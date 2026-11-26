@@ -86,6 +86,9 @@ OVERRIDES["webapp"] = {
     "envVars.FEATURE_ENABLE_CHANNELS": "true",
     "envVars.FEATURE_ENABLE_CHANNELS_HISTORY_SHARING": "true",
 }
+# There is no www.<domain> site: send "website" links (account-pages root, team-settings logo) to the web app.
+for _chart in ("account-pages", "team-settings"):
+    OVERRIDES.setdefault(_chart, {})["envVars.URL_WEBSITE_BASE"] = f"https://webapp.{DOMAIN}"
 # No outgoing mail: teams listed in site.env INVITE_URL_TEAMS (comma-separated team ids) may show
 # invitation URLs to their admins (team feature exposeInvitationURLsToTeamAdmin). Empty = none (chart default).
 OVERRIDES["wire-server"]["galley.config.settings.exposeInvitationURLsTeamAllowlist"] = [
