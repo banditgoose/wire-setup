@@ -48,7 +48,7 @@ mkdir "$tmp"
 tag=wb-$ts
 cleanup() {
   $K exec $CASS -- nodetool clearsnapshot -t "$tag" $KEYSPACES >/dev/null 2>&1 || true
-  [ -d "$tmp" ] && { log "FAILED, removing $tmp"; rm -rf "$tmp"; }
+  if [ -d "$tmp" ]; then log "FAILED, removing $tmp"; rm -rf "$tmp"; fi
 }
 trap cleanup EXIT
 $K get --raw /readyz >/dev/null
