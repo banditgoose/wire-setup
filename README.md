@@ -10,6 +10,7 @@ are the glue and the fixes that setup needed.
 
 - **Install:** [DEPLOY.md](DEPLOY.md), 9 steps, about one working day (mostly waiting on downloads and the disk).
 - **Run it:** [OPERATIONS.md](OPERATIONS.md) covers checks, users, backups, restore, reboots and troubleshooting.
+- **Bridges** (optional, separate repo `wire-bridges`): for example a Telegram channel mirror that runs next to Wire.
 
 ## What you get
 
