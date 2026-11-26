@@ -5,6 +5,7 @@
 #   sudo bin/install-calls.sh coturn     # 1:1 calls (TURN relay)
 #   sudo bin/install-calls.sh sftd       # + group calls (needs Tailscale Service svc:sftd, DEPLOY.md step 9)
 #   sudo bin/install-calls.sh uninstall  # remove the init script (keeps images and /etc/wire-calls)
+# Re-run (same mode) after an upgrade: it switches the containers to the images pinned in site.env.
 # The TURN secret comes from the generated Helm secrets (brig.secrets.turn.secret), so coturn and
 # brig always share it. It is never printed.
 set -euo pipefail
@@ -12,8 +13,9 @@ set -euo pipefail
 need_root
 MODE=${1:?usage: install-calls.sh coturn|sftd|uninstall}
 SECRETS=$DEPLOY/values/wire-server/secrets.yaml
-COTURN_IMAGE=quay.io/wire/coturn:4.6.2-federation-wireapp.47
-SFTD_IMAGE=quay.io/wire/sftd:5.0.65
+# Images: site.env (pinned with the release); these defaults are the Wire 5.35.0 bundle's.
+COTURN_IMAGE=${COTURN_IMAGE:-quay.io/wire/coturn:4.6.2-federation-wireapp.55}
+SFTD_IMAGE=${SFTD_IMAGE:-quay.io/wire/sftd:5.0.80}
 
 if [ "$MODE" = uninstall ]; then
   [ -x /etc/init.d/wire-calls ] && /etc/init.d/wire-calls stop || true
@@ -23,13 +25,14 @@ if [ "$MODE" = uninstall ]; then
 fi
 case "$MODE" in coturn) SFTD=0;; sftd) SFTD=1;; *) die "bad mode $MODE";; esac
 
-# 1. images: load from the release bundle if missing (~1 min)
-load() { # image tar-member
+# 1. images: bin/fetch-wire.sh loads them from the release bundle into the host's docker.
+#    If one is missing (other version pinned, or deleted), pull it from quay.io.
+image() {
   docker image inspect "$1" >/dev/null 2>&1 && return
-  log "loading $1"; tar -xOf "$ARTIFACT_DIR/containers-helm.tar" "$2" | docker load
+  log "$1 not loaded by bin/fetch-wire.sh: pulling it"; docker pull -q "$1" >/dev/null || die "can't get image $1"
 }
-load "$COTURN_IMAGE" containers-helm/quay.io_wire_coturn_4.6.2-federation-wireapp.47.tar
-[ $SFTD = 1 ] && load "$SFTD_IMAGE" containers-helm/quay.io_wire_sftd_5.0.65.tar
+image "$COTURN_IMAGE"
+[ $SFTD = 1 ] && image "$SFTD_IMAGE"
 
 # 2. /etc/default/wire-calls (read by the init script)
 cat > /etc/default/wire-calls <<EOT

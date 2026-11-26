@@ -17,10 +17,11 @@ are the glue and the fixes that setup needed.
 |---|---|
 | Web app, desktop app, Android app (custom backend via deeplink) | Email: no outgoing mail. Verification codes are read with `bin/wire-code.sh` |
 | Teams, groups, messages, images, files | Mobile push notifications. Android can keep its own connection open instead; on iOS, messages and calls arrive only while Wire is open |
-| 1:1 audio/video calls; group calls with `sftd` (step 9) | Federation, SSO/LDAP, high availability |
+| 1:1 audio/video calls; group calls with `sftd` (step 9) | Federation, SSO/LDAP (Wire supports SAML SSO; not set up here), high availability |
 | Data on persistent volumes; nightly backup script | Access from outside the tailnet (by design) |
+| Channels (MLS), once enabled per team (OPERATIONS.md) | |
 
-Tested on Devuan 6 (Debian 13 base, SysV init) on Proxmox, Wire 5.34.0, Tailscale 1.104,
+Tested on Devuan 6 (Debian 13 base, SysV init) on Proxmox, Wire 5.35.0 (upgraded from 5.34.0), Tailscale 1.104,
 4 vCPU / 12 GB RAM / 100 GB disk. Debian 13 with systemd should work unchanged but hasn't been tested.
 
 ## How it fits together
@@ -58,10 +59,11 @@ Why the pieces are where they are:
 
 ```
 site.env.example   all site settings (copy to site.env)
-bin/               steps you run, in DEPLOY.md order, plus wire-code / wire-backup / wire-restore
+bin/               steps you run, in DEPLOY.md order, plus wire-code / wire-backup / wire-restore / upgrade-wire
 checks/            run-all.sh and one check per layer; wire_e2e.py is an API end-to-end test
 lib/               used by bin/ and the init scripts: value overrides, boot logic, init scripts, templates
 ```
 
-Everything large or secret lives outside the repo, in `WIRE_DATA`: the release bundle,
+Everything generated or secret lives outside the repo, in `WIRE_DATA`: the release charts,
 the generated Helm values and **secrets**, and the Ansible venv. Back that directory up.
+Wire's images and data live in docker (the minikube node's volume).

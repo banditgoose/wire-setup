@@ -1,7 +1,7 @@
 # coturn for Wire on a tailnet-only host. Rendered by bin/install-calls.sh into
 # /etc/wire-calls/turnserver.conf (0640 root:65534). Do not edit the rendered file; edit this one.
 # Based on wire-server-deploy charts/coturn/templates/configmap-coturn-conf-template.yaml
-# (coturn 4.6.2-federation-wireapp.47), adapted for a tailnet-only host:
+# (coturn 4.6.2-federation-wireapp.47; runs as-is with .55 from Wire 5.35), adapted for a tailnet-only host:
 #   - listen/relay directly on the node's tailnet IP (no NAT, so no external-ip)
 #   - small relay port range, outside the kernel's ephemeral range (32768-60999) used by sftd
 #   - peers: ONLY the tailnet CGNAT range is allowed (the chart DENIES 100.64.0.0/10, which

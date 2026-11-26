@@ -1,6 +1,6 @@
 #!/bin/bash
-# Create the single-node Kubernetes cluster (minikube, docker driver) and load Wire's images into it.
-# Image import is disk-bound: about 1-2 h on a slow virtual disk.
+# Create the single-node Kubernetes cluster (minikube, docker driver). About 10 min.
+# Wire's images are loaded into it by the next step, bin/fetch-wire.sh.
 # Usage (as WIRE_USER): bin/create-cluster.sh
 set -euo pipefail
 . "$(dirname "$0")/../lib/common.sh"
@@ -19,6 +19,4 @@ fi
 ip=$(minikube ip -p "$MK_PROFILE")
 [ "$ip" = "$NODE_IP" ] || die "node IP is $ip, site.env says NODE_IP=$NODE_IP"
 $K get nodes
-
-log "loading images into the node (skips monitoring, cert-manager, LDAP and calling images)"
-python3 -I "$REPO/lib/load-images.py" "$ARTIFACT_DIR/containers-helm.tar" "$MK_PROFILE"
+log "done. Next: bin/fetch-wire.sh"

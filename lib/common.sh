@@ -7,7 +7,7 @@ set -a; . "$REPO/site.env"; set +a
 
 WIRE_HOME=$(getent passwd "$WIRE_USER" | cut -d: -f6)
 DEPLOY=$WIRE_DATA/deploy                  # charts/, values/ (incl. secrets), wire_vars/, inventory.yml
-ARTIFACT_DIR=$WIRE_DATA/artifact          # extracted release bundle
+ARTIFACT_DIR=$WIRE_DATA/artifact          # release bundle: charts + values templates (images go to the node)
 WSD=$WIRE_DATA/wire-server-deploy         # upstream repo (Ansible playbooks)
 VENV=$WIRE_DATA/venv-ansible
 INGRESS_HTTP_PORT=31772                   # set by Wire's ingress-nginx-controller chart

@@ -78,6 +78,28 @@ OVERRIDES["wire-server"].update({
     "brig.config.multiSFT.enabled": False,
 })
 
+# Web app features. Channels also need the team features "channels" and "mls" enabled per team
+# (OPERATIONS.md, Channels); without them these flags change nothing. History sharing only covers
+# messages sent after an admin turns it on for a channel. SSO isn't set up by this repo, so
+# FEATURE_ENABLE_SSO stays off (set it here if you add a SAML IdP).
+OVERRIDES["webapp"] = {
+    "envVars.FEATURE_ENABLE_CHANNELS": "true",
+    "envVars.FEATURE_ENABLE_CHANNELS_HISTORY_SHARING": "true",
+}
+# No outgoing mail: teams listed in site.env INVITE_URL_TEAMS (comma-separated team ids) may show
+# invitation URLs to their admins (team feature exposeInvitationURLsToTeamAdmin). Empty = none (chart default).
+OVERRIDES["wire-server"]["galley.config.settings.exposeInvitationURLsTeamAllowlist"] = [
+    t.strip() for t in S.get("INVITE_URL_TEAMS", "").split(",") if t.strip()]
+
+# Values files replaced as a whole (not merged), with the reason.
+REPLACE = {
+    # 5.35: the bundle's values template pins bitnamilegacy/kubectl:1.32.4, which can't run the 5.35
+    # reaper script (crashloop "set: Illegal option -o pipefail"). {} = the chart default image
+    # (alpine/kubectl, pulled from Docker Hub: not in the bundle). A manual `helm upgrade reaper` with
+    # these empty values must pass --reset-values, or helm silently keeps the old pinned image.
+    "reaper": {},
+}
+
 
 def disable_service_monitors(node):
     if isinstance(node, dict):
@@ -92,12 +114,14 @@ def disable_service_monitors(node):
 
 
 changed = 0
-for chart, sets in OVERRIDES.items():
+for chart in list(OVERRIDES) + list(REPLACE):
     path = os.path.join(VALUES, chart, "values.yaml")
     with open(path) as f:
         data = yaml.safe_load(f) or {}
     before = yaml.safe_dump(data, sort_keys=True)
-    for k, v in sets.items():
+    if chart in REPLACE:
+        data = REPLACE[chart]
+    for k, v in OVERRIDES.get(chart, {}).items():
         deep_set(data, k, v)
     disable_service_monitors(data)
     after = yaml.safe_dump(data, sort_keys=True)

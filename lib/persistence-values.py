@@ -246,7 +246,7 @@ def patch_es_chart(check):
     if MARKER not in cur:
         # Sanity check: only replace the vendored template we have read (emptyDir at /data).
         if "emptyDir" not in cur or "mountPath: /data" not in cur or "kind: Deployment" not in cur:
-            raise SystemExit(f"{es} does not look like the vendored 5.34.0 template; refusing to patch")
+            raise SystemExit(f"{es} does not look like the vendored template (checked against Wire 5.34.0 and 5.35.0); refusing to patch")
         backup_once(es)
         print(f"          original es.yaml sha256 {hashlib.sha256(cur.encode()).hexdigest()[:16]} saved under {BACKUP_DIR}")
         with open(es, "w") as f:

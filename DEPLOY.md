@@ -14,7 +14,8 @@ needs no sudo. All commands run from the repo directory.
   disk to *VirtIO SCSI single*, `cache=writeback`, `iothread=1`, `discard=on`. On a slow disk,
   database setup took 12–40 min and one health-check timeout once killed Cassandra (fixed in `lib/`).
 - **Tailscale:** admin rights on the tailnet (policy file, Services), and Tailscale 1.86 or newer.
-- **Internet access from the VM** for apt, GitHub and Wire's S3 bucket (8.2 GB).
+- **Internet access from the VM** for apt, GitHub, Wire's S3 bucket (8.2 GB) and Docker Hub (one
+  small image, the reaper's kubectl, isn't in Wire's bundle).
 - **Decide your tailnet domain now.** Wire uses it as its permanent federation domain.
 
 ## 1. Host  (root, 10 min)
@@ -63,24 +64,27 @@ bin/install-tools.sh
 This installs minikube 1.35.0, kubectl 1.28.2 and helm 3.15.0 (checksums verified) into `~/.local/bin`,
 plus the Ansible venv in `WIRE_DATA`. Log out and in again so `~/.local/bin` is on PATH.
 
-## 4. Wire release  (wire, 30–90 min)
-
-```sh
-bin/fetch-wire.sh
-```
-This clones `wireapp/wire-server-deploy` at the pinned commit (for its Ansible playbooks) and streams
-the release bundle (charts, values templates, about 60 images) into `WIRE_DATA/artifact`. Needs 40 GB free.
-Wire publishes no checksum for the bundle; it comes over HTTPS from Wire's S3 bucket.
-
-## 5. Cluster  (wire, 1–2 h)
+## 4. Cluster  (wire, 10 min)
 
 ```sh
 bin/create-cluster.sh
 ```
 This creates minikube (docker driver, containerd, Kubernetes 1.28.2, 4 CPU / 10 GB) on its own docker
-network so the node IP is fixed, then imports the images. The import is disk-bound.
+network so the node IP is fixed.
 
 Check: `checks/check-k8s.sh`. Expect a FAIL for "boot script" until step 7 and a WARN for ingress until step 6.
+
+## 5. Wire release  (wire, 1–2 h)
+
+```sh
+bin/fetch-wire.sh
+```
+This clones `wireapp/wire-server-deploy` at the pinned commit (for its Ansible playbooks) and streams
+the release bundle in one pass: charts and values templates go to `WIRE_DATA/artifact`, about 60
+images straight into the cluster node (coturn and sftd into the host's docker). Nothing large is
+stored besides the images; it needs 30 GB free under `/var/lib/docker`. The import is disk-bound.
+If it fails halfway, re-run it: images already loaded are skipped (the download starts over).
+Wire publishes no checksum for the bundle; it comes over HTTPS from Wire's S3 bucket.
 
 ## 6. Wire  (wire, 30–60 min)
 
@@ -89,8 +93,9 @@ bin/deploy-wire.sh
 ```
 This generates values and secrets with Wire's own playbooks, applies `lib/customize-values.py`
 (Tailscale Serve headers, per-client rate limits, smaller memory, no Prometheus, calls) and
-`lib/persistence-values.py` (persistent volumes), then installs every chart. Most of the time goes to
-`wire-server`'s database migrations. The timeout is 60 min; if it still times out, re-run the script.
+`lib/persistence-values.py` (persistent volumes), then installs every chart. The overrides also set
+the web app's channel flags and replace the reaper's values (their pinned image crashloops on 5.35).
+Most of the time goes to `wire-server`'s database migrations. The timeout is 60 min; if it still times out, re-run the script.
 
 Check: `checks/check-wire.sh` (includes a 25-step API test: register, team invite, websocket,
 encrypted message delivery, file upload/download) and `checks/check-persistence.sh` (a WARN for
@@ -120,7 +125,8 @@ Then make a 1:1 audio and video call between two devices.
 
 ## 9. Group calls (optional)  (admin console + root, 15 min)
 
-**Not yet run end to end on the reference VM.** The scripts and config are in place but untested; check carefully.
+On the reference VM (Wire 5.35, set up with the equivalent of these scripts): 3-person audio calls
+work, and phone video shows in the browser (that needed the 5.35 web app; with 5.34's it didn't).
 1. Define service `sftd` (`tcp:443`). The policy from step 2 already auto-approves it.
 2. `sudo bin/install-calls.sh sftd && sudo WITH_SFTD=1 bin/serve-wire.sh`
 3. `checks/check-calls.sh`, then from another device:
@@ -131,5 +137,4 @@ Then make a 1:1 audio and video call between two devices.
 - **Backups:** schedule `bin/wire-backup.sh` and copy the backups off the VM (OPERATIONS.md).
 - **Reboot once** and run `checks/run-all.sh` about 10 min later. Then run `checks/persist-test.sh`,
   which restarts the cluster and proves your data survives.
-- **Disk:** once step 8/9 is done, `WIRE_DATA/artifact` (about 28 GB) is only needed to rebuild the
-  cluster. Delete it if you need the space; `bin/fetch-wire.sh` gets it back.
+- **Channels:** to use them, enable the team features once per team (OPERATIONS.md, Team features).

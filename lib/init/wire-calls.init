@@ -10,7 +10,7 @@
 # Installed as /etc/init.d/wire-calls by bin/install-calls.sh. Config: /etc/default/wire-calls (generated from site.env).
 # Containers: wire-coturn, wire-sftd (--network host, bound to TS_IP). Log: /var/log/wire-calls.log
 COTURN=1; SFTD=0; TS_IP=; DOMAIN=; WAIT_IP=180
-COTURN_IMAGE=quay.io/wire/coturn:4.6.2-federation-wireapp.47; SFTD_IMAGE=quay.io/wire/sftd:5.0.65
+COTURN_IMAGE=quay.io/wire/coturn:4.6.2-federation-wireapp.55; SFTD_IMAGE=quay.io/wire/sftd:5.0.80
 [ -r /etc/default/wire-calls ] && . /etc/default/wire-calls
 CONF=/etc/wire-calls/turnserver.conf
 LOG=/var/log/wire-calls.log

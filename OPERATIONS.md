@@ -23,8 +23,38 @@ go through the ingress with the public Host headers. To test the real names, run
   Opening it creates the account inside the team; the email code comes from `wire-code.sh`.
   The *Open Wire* button on the final page only launches the desktop app (`wire://`); without it a
   blank tab opens. Send people to `https://webapp.<TS_DOMAIN>` instead.
+- Optional, so team admins can see invitation URLs themselves: put the team id in `INVITE_URL_TEAMS`
+  (site.env), run `bin/deploy-wire.sh`, then enable the team feature with the commands from
+  [Team features](#team-features-channels): `curl -sX PUT $G/exposeInvitationURLsToTeamAdmin/unlocked` and
+  `curl -sX PATCH $G/exposeInvitationURLsToTeamAdmin -H "$J" -d '{"status":"enabled"}'`.
+  Team settings 4.23.2 (Wire 5.34) showed no link even then; 4.24.1 (Wire 5.35) is unverified.
 - Clients: browser `https://webapp.<TS_DOMAIN>`; desktop and Android via
   `https://nginz-https.<TS_DOMAIN>/deeplink.html`. Only tailnet members can connect.
+
+## Team features (channels)
+
+Channels are off on the server by default and need MLS. The web app flags (`FEATURE_ENABLE_CHANNELS`,
+`FEATURE_ENABLE_CHANNELS_HISTORY_SHARING`) are already set by `lib/customize-values.py`; the team
+features are switched per team through galley's internal API (stored in Cassandra, so they survive
+upgrades). Done by hand on the reference VM; the commands below are that, generalized:
+```sh
+kubectl --context k8s-wire exec cassandra-ephemeral-0 -- cqlsh -e 'SELECT team, name FROM galley.team'
+T=<team id>     # from that list (check-wire.sh's throwaway "E2E Team ..." entries are in it too)
+kubectl --context k8s-wire port-forward svc/galley 18080:8080 >/dev/null & sleep 2
+G=http://127.0.0.1:18080/i/teams/$T/features; J='Content-Type: application/json'
+curl -s $G/mls; echo; curl -s $G/channels; echo                     # current state
+curl -sX PUT $G/mls/unlocked; curl -sX PUT $G/channels/unlocked
+curl -sX PATCH $G/mls -H "$J" -d '{"status":"enabled","config":{"protocolToggleUsers":[],
+  "defaultProtocol":"mls","supportedProtocols":["proteus","mls"],"allowedCipherSuites":[2],"defaultCipherSuite":2}}'
+curl -sX PATCH $G/channels -H "$J" -d '{"status":"enabled","config":
+  {"allowed_to_create_channels":"team-members","allowed_to_open_channels":"team-members"}}'
+kill %1
+```
+New conversations then default to MLS; existing (Proteus) ones stay as they are. Channel history
+sharing only covers messages sent after an admin enables it for a channel. Don't enable
+`preventAdminlessGroups`: Wire's 5.35 release notes say it has known bugs.
+SSO (SAML) works with Wire 5.35 but isn't set up by this repo (needs an IdP, `FEATURE_ENABLE_SSO` for
+the web app, the team feature `sso` and an IdP registered with spar).
 
 ## Boot and shutdown
 
@@ -71,6 +101,7 @@ Schedule it (`crontab -e` as WIRE_USER):
 | `deploy-wire.sh` times out on wire-server | database migrations are slow on this disk | re-run it; it continues |
 | Pods stay Pending after an upgrade | 4 vCPU: CPU *requests* add up, rolling updates need headroom | lower requests in `lib/customize-values.py`, re-run deploy |
 | Cassandra restarted by itself | health check (`nodetool`) timed out under heavy I/O | probes already relaxed (~5 min of slack); with persistent volumes no data is lost. Fix the disk (DEPLOY.md step 0) |
+| `reaper` pod crashloops: `set: Illegal option -o pipefail` | values pin bitnamilegacy/kubectl (Wire 5.35 bundle template) | `lib/customize-values.py` replaces reaper's values with `{}`; re-run `bin/deploy-wire.sh` (a manual `helm upgrade` needs `--reset-values`) |
 | Helm complains about `ServiceMonitor` | no Prometheus operator here | all serviceMonitors are disabled in `lib/customize-values.py`; re-run deploy |
 | `https://<name>.<TS_DOMAIN>` times out **on the VM** | a Tailscale service host can't reach its own service addresses | test from another device |
 | `docker: permission denied` | group `docker` not active in your session | log out and in |
@@ -92,14 +123,47 @@ Edit `lib/customize-values.py` (or the generated files under `WIRE_DATA/deploy/v
 `bin/deploy-wire.sh`. That re-applies every override and upgrades the charts, and is safe to re-run.
 It never regenerates secrets unless you pass `--regen-values` **and** delete `secrets.yaml`. Don't:
 new secrets lock Wire out of its existing data.
+For a single chart by hand: `helm --kube-context k8s-wire upgrade <chart> WIRE_DATA/deploy/charts/<chart>
+--reset-values -f WIRE_DATA/deploy/values/<chart>/values.yaml` (plus `-f .../secrets.yaml` if it has one).
 
-## Upgrading Wire (not yet tested)
+## Upgrading Wire
 
-1. `bin/wire-backup.sh --label before-upgrade`
-2. Set the new `WIRE_ARTIFACT` and `WSD_COMMIT` in `site.env` (from wire-server-deploy's releases), then `bin/fetch-wire.sh`.
-3. `mv WIRE_DATA/deploy/charts WIRE_DATA/deploy/charts.old && cp -a WIRE_DATA/artifact/charts WIRE_DATA/deploy/`
-4. `bin/create-cluster.sh` (the cluster already exists, so it only loads the new images), then `bin/deploy-wire.sh`.
-5. `checks/run-all.sh`. Read Wire's release notes first: some releases need manual migration steps.
+Tested once, 5.34.0 → 5.35.0 on the reference VM (2026-11-17), with the equivalent of these scripts
+(not with these scripts themselves). Loading the new images ran while Wire kept working; the switch
+itself (charts, migrations, ordered restart) took 4 min, and every check passed afterwards. Upgrade one
+release at a time, only to a release that has its own wiab-demo bundle.
+
+1. **Read the release notes** of wire-server (CHANGELOG) and wire-server-deploy for every version in
+   between: some releases need manual steps or new values.
+2. **Find the pins.** The bundle hash is `artifact_hash` in wire-server-deploy's
+   `ansible/inventory/demo/host.yml` on the release branch (e.g. `release-5.35`); `WSD_COMMIT` is that
+   branch's commit. Put both in `site.env` (`WIRE_ARTIFACT=wire-server-deploy-static-demo-<hash>`), and
+   the bundle's coturn/sftd tags (`WIRE_DATA/artifact/versions/containers_helm_images.json` after step 4)
+   in `COTURN_IMAGE`/`SFTD_IMAGE`.
+3. `bin/wire-backup.sh --label before-upgrade`. Cassandra migrations are forward-only: going back
+   later means restoring this backup.
+4. `bin/fetch-wire.sh`: streams the new bundle; loads only images the node doesn't have yet. Wire stays up.
+   The previous bundle's values templates are kept in `WIRE_DATA/artifact.prev`.
+5. `bin/upgrade-wire.sh`: refuses to go on if the values templates changed between the two bundles
+   (merge what applies into `WIRE_DATA/deploy/values`, then `--templates-checked`); swaps in the new
+   charts (old ones kept as `WIRE_DATA/deploy/charts.<old hash>`), keeps values and secrets, then runs
+   `bin/deploy-wire.sh`. Downtime: the migrations, minutes to an hour on a slow disk.
+6. `sudo bin/install-calls.sh coturn` (or `sftd` if you run group calls): restarts calls on the new images.
+7. `checks/run-all.sh`, then a message, a file and a call from two devices.
+
+Things that bit the 5.35 upgrade and are now handled in `lib/customize-values.py`:
+- **reaper crashloop** `set: Illegal option -o pipefail`: the bundle's values template pins an old kubectl
+  image. The values are replaced with `{}` (chart default `alpine/kubectl`, pulled from Docker Hub).
+- The web app image no longer needs pinning: 5.35 ships `2026-09-07.1`, which fixed incoming video in
+  browser group calls.
+
+**Manual `helm upgrade`:** when the values you pass are empty (like reaper's `{}`), `helm upgrade`
+silently reuses the release's previous values, here the broken image pin. Always pass
+`--reset-values` (Ansible's helm module, used by `bin/deploy-wire.sh`, does that by default).
+
+**Rollback** (if the new release misbehaves before you've used it): `helm --kube-context k8s-wire rollback <release>`
+per chart, `mv` the old charts back, old pins in `site.env`; if wire-server's migrations ran, restore the
+`before-upgrade` backup (Restore, above).
 
 ## Removing it
 
