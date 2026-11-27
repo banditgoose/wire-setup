@@ -17,5 +17,7 @@ for s in $SERVICES; do
   case "$code" in 000|404|502|503|504) fail "$s.$TS_DOMAIN -> HTTP $code";; *) pass "$s.$TS_DOMAIN -> HTTP $code";; esac
 done
 section "API end-to-end"
-if python3 -I "$(dirname "$0")/wire_e2e.py"; then pass "wire_e2e.py"; else fail "wire_e2e.py (see output above)"; fi
+if [ "${SKIP_E2E:-}" = 1 ]; then
+  warn "e2e skipped (SKIP_E2E=1)"
+elif python3 -I "$(dirname "$0")/wire_e2e.py"; then pass "wire_e2e.py"; else fail "wire_e2e.py (see output above)"; fi
 summary

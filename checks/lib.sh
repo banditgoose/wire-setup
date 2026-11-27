@@ -1,5 +1,10 @@
 # Shared helpers for checks/*.sh. Source me.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+# Optional site.env keys (empty = Tailscale SaaS with Tailscale Services, the documented setup):
+#   HS_URL    headscale server_url; set = headscale mode (no Tailscale Services, no CertDomains)
+#   TLS_ADDR  host:port where TLS for the Wire names is terminated, for the served-certificate check
+: "${HS_URL:=}" "${TLS_ADDR:=}"
+export HS_URL TLS_ADDR
 PASS=0; FAIL=0; WARN=0
 _c() { [ -t 1 ] && printf '\033[%sm' "$1"; }
 pass() { PASS=$((PASS+1)); printf '%sPASS%s  %s\n' "$(_c 32)" "$(_c 0)" "$*"; }

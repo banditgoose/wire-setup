@@ -18,12 +18,7 @@ if ss -lnu | grep -qE '0\.0\.0\.0:3478|\*:3478|172\.30\.[0-9.]+:3478'; then warn
 turn=$(kc get cm turn -o 'jsonpath={.data.turn-servers-v2\.txt}' 2>/dev/null)
 grep -qx "turn:$TS_IP:3478" <<<"$turn" && grep -qx "turn:$TS_IP:3478?transport=tcp" <<<"$turn" \
   && pass "brig turn-servers-v2 -> turn:$TS_IP:3478 (udp+tcp)" || fail "brig turn-servers-v2: $(tr '\n' ' ' <<<"$turn")"
-# shared secret: compare hashes only (config is root:nogroup 0640 -> needs sudo -n)
-kh=$(kc get secret brig -o 'jsonpath={.data.turn-secret\.txt}' 2>/dev/null | base64 -d 2>/dev/null | sha256sum | cut -c1-16)
-ch=$(sudo -n sed -n 's/^static-auth-secret=//p' /etc/wire-calls/turnserver.conf 2>/dev/null | tr -d '\n' | sha256sum | cut -c1-16)
-if [ -z "$ch" ] || [ "$ch" = "$(printf '' | sha256sum | cut -c1-16)" ]; then warn "can't read /etc/wire-calls/turnserver.conf (sudo -n); secret match only proven by the TURN probe"
-elif [ "$kh" = "$ch" ]; then pass "coturn static-auth-secret == brig turn secret (sha256 prefix $kh)"
-else fail "coturn secret differs from brig's (re-run bin/install-calls.sh)"; fi
+# shared secret: proven by the TURN allocation below (brig-issued credentials); the coturn config is root:65534 0640 and is not read here
 errs=$(D "logs --since 24h wire-coturn" 2>&1 | grep -iE 'error|cannot|fail' | grep -vcE 'peer IP .* denied|401 ratelimit allow list' || true)
 [ "${errs:-0}" -eq 0 ] && pass "no errors in coturn log (24h)" || warn "$errs error-ish lines in 'docker logs wire-coturn'"
 
@@ -39,14 +34,21 @@ if [ "$SFTD" = 1 ]; then
   acao=$(curl -s -o /dev/null -D - -m 10 -X OPTIONS "${H[@]}" -H "Origin: https://webapp.$DOMAIN" \
          -H 'Access-Control-Request-Method: POST' "$INGRESS/sft/" | tr -d '\r' | sed -n 's/^[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin: //p')
   [ "$acao" = "https://webapp.$DOMAIN" ] && pass "CORS preflight allows https://webapp.$DOMAIN" || fail "CORS preflight: allow-origin='$acao'"
-  J=$(tailscale status --json 2>/dev/null)
-  python3 -I -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if 'svc:sftd' in (d['Self'].get('CapMap') or {}).get('service-host',[{}])[0] else 1)" <<<"$J" \
-    && pass "svc:sftd approved (service-host)" || fail "svc:sftd not approved (admin console + autoApprovers)"
-  tailscale serve status --json 2>/dev/null | grep -q '"svc:sftd"' && pass "svc:sftd has serve config" || fail "svc:sftd has no serve config (sudo WITH_SFTD=1 bin/serve-wire.sh)"
+  if [ -z "$HS_URL" ]; then   # Tailscale Services exist on Tailscale SaaS only, not on headscale
+    J=$(tailscale status --json 2>/dev/null)
+    python3 -I -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if 'svc:sftd' in ((d['Self'].get('CapMap') or {}).get('service-host') or [{}])[0] else 1)" <<<"$J" \
+      && pass "svc:sftd approved (service-host)" || fail "svc:sftd not approved (admin console + autoApprovers)"
+    tailscale serve status --json 2>/dev/null | grep -q '"svc:sftd"' && pass "svc:sftd has serve config" || fail "svc:sftd has no serve config (run bin/serve-wire.sh as root with WITH_SFTD=1)"
+  fi
   PROBE_ARGS=--expect-sft
 fi
 
 section "TURN probe with brig-issued credentials"
-if python3 -I "$(dirname "$0")/calls_probe.py" --min-port "$MIN_PORT" --max-port "$MAX_PORT" ${PROBE_ARGS:-}; then
+# calls_probe.py registers nothing per run: it logs in as the persistent e2e owner that wire_e2e.py
+# keeps (registered once) and logs out again, so a run adds no row to brig.user and is safe at any
+# frequency. SKIP_E2E=1 is for callers that want no Wire login at all (monitor.sh, hourly `full` mode).
+if [ "${SKIP_E2E:-0}" = 1 ]; then
+  warn "TURN probe skipped (SKIP_E2E=1)"
+elif python3 -I "$(dirname "$0")/calls_probe.py" --min-port "$MIN_PORT" --max-port "$MAX_PORT" ${PROBE_ARGS:-}; then
   pass "calls_probe.py"; else fail "calls_probe.py (see output above)"; fi
 summary

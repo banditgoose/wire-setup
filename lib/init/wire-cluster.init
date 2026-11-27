@@ -16,6 +16,8 @@ eval "$(grep -E '^MK_PROFILE=' "$WIRE_REPO/site.env")"
 HOMEDIR=$(getent passwd "$WIRE_USER" | cut -d: -f6)
 MK=$HOMEDIR/.local/bin/minikube
 LOG=/var/log/wire-cluster.log
+# the log stays world-readable (0644): checks/persist-test.sh reads it without root
+umask 022
 [ -x "$MK" ] || exit 0
 as_user() { su - "$WIRE_USER" -s /bin/sh -c "$*"; }
 case "$1" in

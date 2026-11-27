@@ -15,7 +15,8 @@ def load():
                 env[k.strip()] = v.strip().strip('"').strip("'")
     env["DEPLOY"] = os.path.join(env["WIRE_DATA"], "deploy")
     env["ARTIFACT_DIR"] = os.path.join(env["WIRE_DATA"], "artifact")
-    env["INGRESS"] = f"http://{env['NODE_IP']}:31772"
+    # same rule as lib/common.sh: INGRESS_URL (environment, then site.env) overrides the NodePort URL
+    env["INGRESS"] = os.environ.get("INGRESS_URL") or env.get("INGRESS_URL") or f"http://{env['NODE_IP']}:31772"
     return env
 
 

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Kubernetes: cluster up, node Ready, pods healthy, storage, boot script, ingress reachable.
+# Kubernetes: cluster up, node Ready, pods healthy, storage, boot script, ingress reachable at the
+# configured URL ($INGRESS from lib/common.sh).
 . "$(dirname "$0")/lib.sh"
 section "Kubernetes (minikube $MK_PROFILE)"
 st=$(minikube status -p "$MK_PROFILE" 2>&1)
@@ -18,6 +19,9 @@ check "default StorageClass present" sh -c "$K get sc | grep -q '(default)'"
 check "boot script wire-cluster enabled" enabled_at_boot wire-cluster
 ip=$(minikube -p "$MK_PROFILE" ip 2>/dev/null)
 [ "$ip" = "$NODE_IP" ] && pass "node IP $ip" || fail "node IP is '$ip' (site.env NODE_IP=$NODE_IP)"
+# host of the configured ingress URL (lib/common.sh: INGRESS_URL, default http://NODE_IP:31772)
+ingress_hp=${INGRESS#*://}; ingress_hp=${ingress_hp%%/*}; ingress_host=${ingress_hp%%:*}
+[ -z "$ip" ] || [ "$ingress_host" = "$ip" ] || warn "ingress URL $INGRESS does not point at the node IP $ip"
 avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
 [ "$avail" -ge 1024 ] && pass "host MemAvailable ${avail} MiB (>= 1 GiB)" || warn "host MemAvailable only ${avail} MiB"
 if kc get svc -A 2>/dev/null | grep -q ingress-nginx; then

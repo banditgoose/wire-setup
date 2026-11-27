@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Phase 7 calling probe (stdlib only).
+"""Calling probe (stdlib only).
 
-1. Registers a throwaway personal user (same path as wire_e2e.py: ingress + brig internal API
-   for the activation code), logs in and fetches GET /calls/config/v2 from brig.
+1. Logs in as the persistent e2e team owner that wire_e2e.py keeps (registered on the very first
+   run only; see "Accounts and cleanup" there) and fetches GET /calls/config/v2 from brig. The
+   session is logged out again in teardown, so a run leaves nothing behind: no row in brig.user,
+   no cookie. That makes the probe safe to run as often as you like.
 2. Checks the TURN URIs (and, with --expect-sft, the SFT URL) that clients will receive.
 3. Uses the credentials brig issued (Wire "zrest" username + HMAC-SHA512 password) for a real
    TURN Allocate against coturn over UDP and TCP, then checks:
    - the relayed address is the tailnet IP and inside the configured relay port range
    - CreatePermission for a tailnet peer (100.64/10) succeeds
-   - CreatePermission for a non-tailnet peer (the cluster node IP) is refused (403)
+   - CreatePermission for a non-tailnet peer is refused (403)
    and deletes the allocation again.
 This proves brig and coturn share the secret and the peer policy works for tailnet clients.
+
+Site values come from site.env (TS_IP, NODE_IP; the domain and the ingress URL via wire_e2e); the
+environment overrides TS_IP. Optional, environment only: CALLS_TEST_PEER_IP (a peer coturn must
+allow; default 100.64.0.1, first address of the CGNAT range every tailnet IP lies in; no packet
+is sent to it) and CALLS_DENY_PEER_IP (a peer coturn must refuse; default NODE_IP, the cluster
+node). Nothing site-specific is hardcoded here.
 
 Usage: python3 -I calls_probe.py [--expect-sft] [--min-port 61000 --max-port 61099]
 """
@@ -21,12 +29,13 @@ import os
 import socket
 import struct
 import sys
-import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import wire_e2e as w  # noqa: E402  (Api, brig_internal, start_port_forward, step, RESULTS)
+import wire_e2e as w  # noqa: E402  (Api, Run, open_sessions, step, finish)
 
-TS_IP = w.S["TS_IP"]
+TS_IP = os.environ.get("TS_IP") or w.S["TS_IP"]
+ALLOW_PEER = os.environ.get("CALLS_TEST_PEER_IP") or "100.64.0.1"
+DENY_PEER = os.environ.get("CALLS_DENY_PEER_IP") or w.S["NODE_IP"]
 MAGIC = 0x2112A442
 A_USERNAME, A_MI, A_ERR, A_LIFETIME, A_PEER, A_REALM, A_NONCE, A_RELAYED, A_TRANSPORT = (
     0x0006, 0x0008, 0x0009, 0x000D, 0x0012, 0x0014, 0x0015, 0x0016, 0x0019)
@@ -135,44 +144,19 @@ def err_code(a):
     return (v[2] & 7) * 100 + v[3] if v else None
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--expect-sft", action="store_true", help="require sft_servers = https://sftd.<domain>:443")
-    ap.add_argument("--min-port", type=int, default=61000)
-    ap.add_argument("--max-port", type=int, default=61099)
-    ap.add_argument("--brig", help="existing brig internal URL (default: start a port-forward)")
-    a = ap.parse_args()
-    step, api = w.step, w.Api(False)
-    pf = None
+def probe(run, a):
+    step, api = w.step, run.api
     st, _, v = api.json("GET", "nginz-https", "/api-version")
-    if not step("GET /api-version", st == 200, f"HTTP {st}"):
-        return w.finish(pf)
+    if not step("GET /api-version", st == 200 and isinstance(v, dict), f"HTTP {st}"):
+        return
     P = f"/v{max(v['supported'])}"
-    brig = a.brig
-    if not brig:
-        pf, brig = w.start_port_forward()
-        if not step("brig internal port-forward", brig is not None):
-            return w.finish(pf)
+    s = w.open_sessions(run, P, need_member=False)  # persistent owner; logout is queued for teardown
+    if not s:
+        return
 
-    email, pw = f"calls-probe-{uuid.uuid4().hex[:8]}@example.com", "Calls-" + uuid.uuid4().hex
-    api.json("POST", "nginz-https", f"{P}/activate/send", {"email": email})
-    try:
-        code = w.brig_internal(brig, f"/i/users/activation-code?email={email}")["code"]
-    except Exception as e:  # noqa: BLE001
-        step("activation code", False, str(e))
-        return w.finish(pf)
-    st, _, _u = api.json("POST", "nginz-https", f"{P}/register",
-                         {"name": "Calls Probe", "email": email, "password": pw, "email_code": code})
-    if not step("register probe user", st == 201, f"HTTP {st}"):
-        return w.finish(pf)
-    st, _, r = api.json("POST", "nginz-https", f"{P}/login", {"email": email, "password": pw})
-    tok = r.get("access_token") if isinstance(r, dict) else None
-    if not step("probe user login", st == 200 and tok, f"HTTP {st}"):
-        return w.finish(pf)
-
-    st, _, cfg = api.json("GET", "nginz-https", f"{P}/calls/config/v2", token=tok)
+    st, _, cfg = api.json("GET", "nginz-https", f"{P}/calls/config/v2", token=s.owner.token)
     if not step("GET /calls/config/v2", st == 200 and isinstance(cfg, dict), f"HTTP {st} {cfg if st != 200 else ''}"):
-        return w.finish(pf)
+        return
     ice = cfg.get("ice_servers") or []
     urls = sorted(u for s in ice for u in s.get("urls", []))
     want = sorted([f"turn:{TS_IP}:3478", f"turn:{TS_IP}:3478?transport=tcp"])
@@ -181,7 +165,7 @@ def main():
     if a.expect_sft:
         step("sft_servers = sftd.<domain>", sft == [f"https://sftd.{w.DOMAIN}:443"], f"got {sft}")
     else:
-        print(f"info  sft_servers={sft} (not checked; use --expect-sft for 7b)")
+        print(f"info  sft_servers={sft} (not checked; use --expect-sft for group calls)")
 
     for s in ice:
         user, cred = s.get("username"), s.get("credential")
@@ -190,23 +174,42 @@ def main():
             hostport = u.split(":", 1)[1].split("?")[0]
             host, port = hostport.rsplit(":", 1)
             tag = "TCP" if tcp else "UDP"
+            t = None
             try:
-                t = Turn(host, int(port), tcp)
-                relayed, err = t.allocate(user, cred)
-            except Exception as e:  # noqa: BLE001
-                step(f"TURN/{tag} allocate at {hostport}", False, repr(e))
-                continue
-            if not step(f"TURN/{tag} allocate with brig credentials", relayed is not None, err):
-                continue
-            rip, rport = relayed
-            step(f"TURN/{tag} relay address {rip}:{rport} on tailnet IP, port in {a.min_port}-{a.max_port}",
-                 rip == TS_IP and a.min_port <= rport <= a.max_port)
-            ok, c = t.permission("100.93.74.87")
-            step(f"TURN/{tag} permission for tailnet peer allowed", ok, f"err={c}")
-            ok, c = t.permission(w.S["NODE_IP"])
-            step(f"TURN/{tag} permission for non-tailnet peer refused (403)", (not ok) and c == 403, f"err={c}")
-            t.close()
-    return w.finish(pf)
+                try:
+                    t = Turn(host, int(port), tcp)
+                    relayed, err = t.allocate(user, cred)
+                except Exception as e:  # noqa: BLE001
+                    step(f"TURN/{tag} allocate at {hostport}", False, repr(e))
+                    continue
+                if not step(f"TURN/{tag} allocate with brig credentials", relayed is not None, err):
+                    continue
+                rip, rport = relayed
+                step(f"TURN/{tag} relay address {rip}:{rport} on tailnet IP, port in {a.min_port}-{a.max_port}",
+                     rip == TS_IP and a.min_port <= rport <= a.max_port)
+                ok, c = t.permission(ALLOW_PEER)
+                step(f"TURN/{tag} permission for tailnet peer {ALLOW_PEER} allowed", ok, f"err={c}")
+                ok, c = t.permission(DENY_PEER)
+                step(f"TURN/{tag} permission for non-tailnet peer {DENY_PEER} refused (403)", (not ok) and c == 403, f"err={c}")
+            finally:
+                if t:
+                    t.close()  # also releases the allocation
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--expect-sft", action="store_true", help="require sft_servers = https://sftd.<domain>:443")
+    ap.add_argument("--min-port", type=int, default=61000)
+    ap.add_argument("--max-port", type=int, default=61099)
+    ap.add_argument("--brig", help="existing brig internal URL (default: start a port-forward, first run only)")
+    a = ap.parse_args()
+    w.teardown_on_sigterm()
+    run = w.Run(w.Api(False), a.brig)
+    try:
+        probe(run, a)
+    finally:
+        run.teardown()
+    w.finish(None)
 
 
 if __name__ == "__main__":
