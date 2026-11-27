@@ -97,8 +97,9 @@ This generates values and secrets with Wire's own playbooks, applies `lib/custom
 the web app's channel flags and replace the reaper's values (their pinned image crashloops on 5.35).
 Most of the time goes to `wire-server`'s database migrations. The timeout is 60 min; if it still times out, re-run the script.
 
-Check: `checks/check-wire.sh` (includes a 25-step API test: register, team invite, websocket,
-encrypted message delivery, file upload/download) and `checks/check-persistence.sh` (a WARN for
+Check: `checks/check-wire.sh` (includes an API test: two test accounts in their own team, registered
+on the first run and reused afterwards, websocket, encrypted message delivery, file upload/download;
+it deletes what it created) and `checks/check-persistence.sh` (a WARN for
 "no backup" is expected).
 
 ## 7. Publish and start at boot  (root, 5 min)
@@ -135,6 +136,8 @@ work, and phone video shows in the browser (that needed the 5.35 web app; with 5
 ## After the install
 
 - **Backups:** schedule `bin/wire-backup.sh` and copy the backups off the VM (OPERATIONS.md).
+- **Monitoring (optional):** `bin/install-monitor.sh` adds cron checks that alert through ntfy
+  (OPERATIONS.md, Monitoring).
 - **Reboot once** and run `checks/run-all.sh` about 10 min later. Then run `checks/persist-test.sh`,
   which restarts the cluster and proves your data survives.
 - **Channels:** to use them, enable the team features once per team (OPERATIONS.md, Team features).

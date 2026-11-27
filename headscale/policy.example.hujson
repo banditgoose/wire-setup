@@ -1,0 +1,39 @@
+// Wire section of a headscale tailnet policy: public example with placeholders only.
+// Real identities belong only in a private copy; replace <ADMIN_USER>@ with your own
+// admin user and <PROBE_USER>@ with a dedicated non-admin probe user (headscale users).
+//
+// NOT a complete policy. Merge tagOwners, grants and tests into your tailnet policy.
+// Applied alone, this file denies all other tailnet traffic and can cut off every
+// non-Wire device. Run "headscale policy check" on the merged file first.
+// Format rules: comments only on their own lines, no trailing commas, one port or
+// range per ip entry, no wildcard anywhere.
+//
+// Ports on tag:wire (one node, so grants are per port, there are no svc: VIPs on headscale):
+//   tcp:443            Wire HTTPS incl. sftd signalling (adjust to your TLS port)
+//   tcp:3478 udp:3478  TURN (coturn)
+//   udp:61000-61099    coturn relay range
+//   udp:32768-60999    sftd media range
+//   tcp:22 tcp:1994    ssh and a dev tool, admin identity only
+// tag:wire-probe has no grant at all: it is the denied identity of an ACL probe.
+{
+  "tagOwners": {
+    "tag:wire": ["<ADMIN_USER>@"],
+    "tag:wire-probe": ["<ADMIN_USER>@"]
+  },
+  "grants": [
+    // All tailnet members: Wire ports only (D-11)
+    {"src": ["autogroup:member"], "dst": ["tag:wire"], "ip": ["tcp:443"]},
+    {"src": ["autogroup:member"], "dst": ["tag:wire"], "ip": ["tcp:3478"]},
+    {"src": ["autogroup:member"], "dst": ["tag:wire"], "ip": ["udp:3478"]},
+    {"src": ["autogroup:member"], "dst": ["tag:wire"], "ip": ["udp:61000-61099"]},
+    {"src": ["autogroup:member"], "dst": ["tag:wire"], "ip": ["udp:32768-60999"]},
+    // Admin identity only: ssh and t3 (D-13)
+    {"src": ["<ADMIN_USER>@"], "dst": ["tag:wire"], "ip": ["tcp:22", "tcp:1994"]}
+  ],
+  "tests": [
+    {"src": "<PROBE_USER>@", "accept": ["tag:wire:443", "tag:wire:3478"], "deny": ["tag:wire:22", "tag:wire:1994"]},
+    {"src": "<ADMIN_USER>@", "accept": ["tag:wire:22", "tag:wire:1994", "tag:wire:443"]},
+    {"src": "tag:wire-probe", "deny": ["tag:wire:443", "tag:wire:3478", "tag:wire:22"]},
+    {"src": "<PROBE_USER>@", "proto": "udp", "accept": ["tag:wire:3478", "tag:wire:61000", "tag:wire:40000"]}
+  ]
+}

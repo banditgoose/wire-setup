@@ -9,7 +9,7 @@ replaces public DNS, Let's Encrypt and port forwarding with Tailscale Services. 
 are the glue and the fixes that setup needed.
 
 - **Install:** [DEPLOY.md](DEPLOY.md), 9 steps, about one working day (mostly waiting on downloads and the disk).
-- **Run it:** [OPERATIONS.md](OPERATIONS.md) covers checks, users, backups, restore, reboots and troubleshooting.
+- **Run it:** [OPERATIONS.md](OPERATIONS.md) covers checks, monitoring, users, backups, restore, reboots, upgrades and troubleshooting.
 - **Bridges** (optional, separate repo `wire-bridges`): for example a Telegram channel mirror that runs next to Wire.
 
 ## What you get
@@ -60,9 +60,12 @@ Why the pieces are where they are:
 
 ```
 site.env.example   all site settings (copy to site.env)
-bin/               steps you run, in DEPLOY.md order, plus wire-code / wire-backup / wire-restore / upgrade-wire
-checks/            run-all.sh and one check per layer; wire_e2e.py is an API end-to-end test
+bin/               steps you run, in DEPLOY.md order, plus wire-code / wire-backup / wire-restore /
+                   upgrade-wire / install-monitor
+checks/            run-all.sh and one check per layer; wire_e2e.py is an API end-to-end test;
+                   monitor.sh is the cron monitor (alerts through ntfy)
 lib/               used by bin/ and the init scripts: value overrides, boot logic, init scripts, templates
+headscale/         example policy section and notes for running the tailnet on headscale
 ```
 
 Everything generated or secret lives outside the repo, in `WIRE_DATA`: the release charts,
