@@ -16,8 +16,12 @@
 #   deploy-values.tgz       $WIRE_DATA/deploy/values incl. secrets.yaml (zauth keys etc.)
 #   MANIFEST.txt            versions, sizes, sha256
 # Not backed up: Elasticsearch (rebuilt from Cassandra by the restore), Redis/SQS/SNS (transient).
-# Copy backups off the VM (rsync, or --dest on a mounted target). Encrypt them if they leave the
-# VM: they contain secrets.
+# Offsite copy (optional, off by default): set WIRE_BACKUP_OFFSITE (any rsync target, e.g.
+# user@host:/srv/wire-offsite) and WIRE_BACKUP_GPG_RECIPIENT (a public key in WIRE_USER's gpg keyring)
+# in site.env or the environment. Each new backup is then sent as <name>.tar.gpg; it never leaves the
+# VM unencrypted (secrets inside). A failed copy exits 4 and writes FAILED to $DEST/.offsite-status;
+# the local backup is complete either way. Alternative without credentials on the VM: let an offsite
+# host pull BACKUP_DIR (borg/borgmatic, rsync over ssh).
 set -euo pipefail
 . "$(dirname "$0")/../lib/common.sh"
 need_user
@@ -126,3 +130,19 @@ log "done: $out ($(du -sh "$out" | cut -f1))"
 { ls -1d "$DEST"/20[0-9][0-9][01][0-9][0-3][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9] 2>/dev/null || true; } | sort -r | tail -n +$((KEEP + 1)) |
   while read -r old; do log "rotate: removing $old"; rm -rf -- "$old"; done
 find "$DEST" -maxdepth 1 -name '*.partial' -type d -mtime +0 -exec rm -rf -- {} + 2>/dev/null || true
+
+# 8. Optional encrypted offsite copy (see header). Off unless WIRE_BACKUP_OFFSITE is set.
+if [ -n "${WIRE_BACKUP_OFFSITE:-}" ]; then
+  ostat() { echo "$1 $name $(date -Is) ${WIRE_BACKUP_OFFSITE}" > "$DEST/.offsite-status"; }
+  if [ -z "${WIRE_BACKUP_GPG_RECIPIENT:-}" ]; then
+    ostat FAILED; log "ERROR: offsite: WIRE_BACKUP_GPG_RECIPIENT unset; refusing to copy secrets unencrypted"; exit 4
+  fi
+  enc=$DEST/.$name.tar.gpg
+  if tar cf - -C "$DEST" "$name" \
+       | gpg --batch --yes --trust-model always -r "$WIRE_BACKUP_GPG_RECIPIENT" -o "$enc" --encrypt \
+     && rsync -t --chmod=F600 "$enc" "${WIRE_BACKUP_OFFSITE%/}/$name.tar.gpg"; then
+    rm -f "$enc"; ostat ok; log "offsite: sent $name.tar.gpg"
+  else
+    rm -f "$enc"; ostat FAILED; log "ERROR: offsite copy FAILED (local backup $out is complete)"; exit 4
+  fi
+fi

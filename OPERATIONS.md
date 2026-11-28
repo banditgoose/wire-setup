@@ -161,6 +161,23 @@ sharing only covers messages sent after an admin enables it for a channel. Don't
 SSO (SAML) works with Wire 5.35 but isn't set up by this repo (needs an IdP, `FEATURE_ENABLE_SSO` for
 the web app, the team feature `sso` and an IdP registered with spar).
 
+## Host firewall (optional)
+
+`lib/hostfw/` filters host INPUT with its own nft table `inet hostfw` (policy drop; accepts loopback,
+established, ICMP, all of `tailscale0`, UDP 41641, the docker/minikube bridges, TCP 22 everywhere and
+DHCP). It never runs `flush ruleset`, so Docker's and tailscaled's tables are untouched; FORWARD and
+OUTPUT are not hooked. Boot persistence is SysV (`/etc/init.d/hostfw` in rcS, state in
+`/run/hostfw.state`). Apply with an automatic revert, check from a new session, then confirm:
+```sh
+sudo lib/hostfw/hostfw-apply.sh apply 300   # loads now; deleted again after 300 s unless confirmed
+# from a NEW session: ssh over LAN and tailnet, open the web app, run checks/run-all.sh
+sudo lib/hostfw/hostfw-apply.sh confirm     # installs /etc/nftables.conf + /etc/init.d/hostfw
+sudo lib/hostfw/hostfw-apply.sh revert      # or: uninstall (also removes the init script)
+```
+The before-state (ruleset, iptables-save, listeners) is saved in `/var/backups/hostfw/<time>/`. Never
+replace this with a stock `/etc/nftables.conf` (its `flush ruleset` wipes Docker's and Tailscale's
+rules). Locked out: from the VM console, `nft delete table inet hostfw`.
+
 ## Boot and shutdown
 
 `/etc/init.d/wire-cluster` (log `/var/log/wire-cluster.log`):
@@ -195,7 +212,12 @@ Schedule it (`crontab -e` as WIRE_USER):
 ```
 30 3 * * * /home/wire/wire-tailnet/bin/wire-backup.sh >> /home/wire/wire-backup.log 2>&1
 ```
-`BACKUP_DIR` is on the same disk by default. Copy it elsewhere (rsync, restic, ...) and encrypt it.
+`BACKUP_DIR` is on the same disk by default. Copy it elsewhere and encrypt it. Built-in option (off by
+default): set `WIRE_BACKUP_OFFSITE` (an rsync target, e.g. `user@host:/srv/wire-offsite`) and
+`WIRE_BACKUP_GPG_RECIPIENT` (a public key in WIRE_USER's gpg keyring) in `site.env`; each new backup is
+then pushed as `<name>.tar.gpg`. It refuses to send anything unencrypted; a failed copy exits 4 and
+writes `FAILED` to `BACKUP_DIR/.offsite-status` (the local backup is complete either way). Without
+credentials on the VM: let an offsite host pull `BACKUP_DIR` (borg/borgmatic or rsync over ssh).
 
 ## Restore
 

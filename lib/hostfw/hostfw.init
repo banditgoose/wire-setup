@@ -1,0 +1,35 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          hostfw
+# Required-Start:    $local_fs
+# Required-Stop:
+# X-Start-Before:    networking
+# Default-Start:     S
+# Default-Stop:
+# Short-Description: host INPUT firewall (nft table inet hostfw from /etc/nftables.conf)
+### END INIT INFO
+# Installed as /etc/init.d/hostfw by lib/hostfw/hostfw-apply.sh confirm. Only touches `table inet hostfw`
+# (never `flush ruleset`), so Docker's and Tailscale's tables are left alone.
+# State for unprivileged checks: /run/hostfw.state ("loaded <time>" / "FAILED <time>" / "stopped <time>").
+CONF=/etc/nftables.conf
+STATE=/run/hostfw.state
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+. /lib/lsb/init-functions
+
+state() { echo "$1 $(date -Is)" > "$STATE"; chmod 644 "$STATE"; }
+
+case "$1" in
+  start|reload|restart|force-reload)
+    log_daemon_msg "Loading host firewall" "hostfw"
+    if nft -f "$CONF"; then state loaded; log_end_msg 0
+    else state FAILED; logger -p daemon.err -t hostfw "FAILED to load $CONF (INPUT left as it was)"; log_end_msg 1; exit 1; fi ;;
+  stop)
+    # Explicit admin action only (no Default-Stop): removes the table, i.e. opens INPUT again.
+    log_daemon_msg "Removing host firewall" "hostfw"
+    nft delete table inet hostfw 2>/dev/null; state stopped; log_end_msg 0 ;;
+  status)
+    if nft list table inet hostfw >/dev/null 2>&1; then echo "hostfw: loaded"; exit 0
+    else echo "hostfw: not loaded"; exit 3; fi ;;
+  *) echo "Usage: $0 {start|stop|reload|restart|status}"; exit 2 ;;
+esac
+exit 0
