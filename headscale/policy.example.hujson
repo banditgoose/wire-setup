@@ -13,6 +13,8 @@
 //   tcp:3478 udp:3478  TURN (coturn)
 //   udp:61000-61099    coturn relay range
 //   udp:32768-60999    sftd media range
+//                      = Linux ip_local_port_range: also reaches any wildcard-bound host UDP socket in that
+//                      range (sftd has no port-range option; hostfw accepts all of tailscale0)
 //   tcp:22 tcp:1994    ssh and a dev tool, admin identity only
 // tag:wire-probe has no grant at all: it is the denied identity of an ACL probe.
 {
@@ -31,7 +33,7 @@
     {"src": ["<ADMIN_USER>@"], "dst": ["tag:wire"], "ip": ["tcp:22", "tcp:1994"]}
   ],
   "tests": [
-    {"src": "<PROBE_USER>@", "accept": ["tag:wire:443", "tag:wire:3478"], "deny": ["tag:wire:22", "tag:wire:1994"]},
+    {"src": "<PROBE_USER>@", "accept": ["tag:wire:443", "tag:wire:3478"], "deny": ["tag:wire:22", "tag:wire:1994", "tag:wire:80", "tag:wire:8585"]},
     {"src": "<ADMIN_USER>@", "accept": ["tag:wire:22", "tag:wire:1994", "tag:wire:443"]},
     {"src": "tag:wire-probe", "deny": ["tag:wire:443", "tag:wire:3478", "tag:wire:22"]},
     {"src": "<PROBE_USER>@", "proto": "udp", "accept": ["tag:wire:3478", "tag:wire:61000", "tag:wire:40000"]}
